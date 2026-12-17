@@ -46,14 +46,26 @@ function updateEntryTabId(id, newTabId) {
   });
 }
 
+function activateTabById(tabId) {
+  chrome.tabs.get(tabId, (tab) => {
+    if (chrome.runtime.lastError || !tab) return;
+    chrome.tabs.update(tabId, { active: true });
+    if (tab.windowId) chrome.windows.update(tab.windowId, { focused: true });
+  });
+}
+
 function activateTabByUrl(url) {
   chrome.tabs.query({ url }, (tabs) => {
-    if (tabs.length) {
-      chrome.tabs.update(tabs[0].id, { active: true });
-      chrome.windows.update(tabs[0].windowId, { focused: true });
-    } else {
-      chrome.tabs.create({ url });
+    const tab = tabs[0] || null;
+    if (tab) {
+      activateTabById(tab.id);
+      return;
     }
+    chrome.tabs.query({}, (allTabs) => {
+      const exact = allTabs.find(t => t.url === url);
+      if (exact) activateTabById(exact.id);
+      else chrome.tabs.create({ url });
+    });
   });
 }
 
@@ -74,26 +86,13 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   });
 });
 
-chrome.runtime.onMessage.addListener((msg) => {
+chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg.action === 'start') {
     addEntry(msg.tabId, msg.url, msg.interval, msg.triggerText, msg.loadDelay, msg.alertDuration, msg.clickThrough, msg.clickThroughIndex, msg.switchToTab);
   } else if (msg.action === 'stop') {
     removeEntry(msg.id);
   } else if (msg.action === 'playAlert') {
-    playAlertSound(msg.duration);
-    chrome.storage.local.get([TABS_KEY, 'removedEntries'], (data) => {
-      const tabs = data[TABS_KEY] || [];
-      const removed = data.removedEntries || [];
-      const entry = tabs.find(e => e.id === msg.id);
-      if (entry) {
-        const pos = tabs.indexOf(entry);
-        const keep = { url: entry.url, interval: entry.interval, triggerText: entry.triggerText, loadDelay: entry.loadDelay, alertDuration: entry.alertDuration, clickThrough: entry.clickThrough, clickThroughIndex: entry.clickThroughIndex, switchToTab: entry.switchToTab, position: pos };
-        removed.push(keep);
-        chrome.storage.local.set({ removedEntries: removed });
-        if (entry.switchToTab) { activateTabByUrl(entry.url); }
-      }
-      removeEntry(msg.id);
-    });
+    handleMatch(msg.id, msg.duration, sender.tab?.id);
   } else if (msg.action === 'activateTab') {
     activateTabByUrl(msg.url);
   } else if (msg.action === 'clearAll') {
@@ -129,7 +128,7 @@ chrome.runtime.onMessage.addListener((msg) => {
       removed.splice(idx, 1);
       const staggerOffset = (data.settings && data.settings.staggerOffset) || 0;
       const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-      const newEntry = { id, tabId: null, url: entry.url, interval: entry.interval, triggerText: entry.triggerText, loadDelay: entry.loadDelay || 0, alertDuration: entry.alertDuration || 3, clickThrough: !!entry.clickThrough, clickThroughIndex: entry.clickThroughIndex || 1, switchToTab: !!entry.switchToTab };
+      const newEntry = { id, tabId: null, url: entry.url, interval: entry.interval, triggerText: entry.triggerText, loadDelay: entry.loadDelay || 0, alertDuration: entry.alertDuration ?? 3, clickThrough: !!entry.clickThrough, clickThroughIndex: entry.clickThroughIndex || 1, switchToTab: !!entry.switchToTab };
       tabs.splice(pos, 0, newEntry);
       chrome.storage.local.set({ [TABS_KEY]: tabs, removedEntries: removed, [busyKey(id)]: true }).then(() => {
         const delay = staggerOffset ? pos * staggerOffset : 0;
@@ -169,6 +168,25 @@ chrome.runtime.onMessage.addListener((msg) => {
     resetAllIntervals(msg.staggerOffset || 0, msg.settings);
   }
 });
+
+function handleMatch(id, duration, tabId) {
+  chrome.storage.local.get([TABS_KEY, 'removedEntries'], (data) => {
+    const tabs = data[TABS_KEY] || [];
+    const removed = data.removedEntries || [];
+    const entry = tabs.find(e => e.id === id);
+    if (!entry) return;
+    if (duration !== 0) playAlertSound(duration);
+    const pos = tabs.indexOf(entry);
+    const keep = { url: entry.url, interval: entry.interval, triggerText: entry.triggerText, loadDelay: entry.loadDelay, alertDuration: entry.alertDuration, clickThrough: entry.clickThrough, clickThroughIndex: entry.clickThroughIndex, switchToTab: entry.switchToTab, position: pos };
+    removed.push(keep);
+    chrome.storage.local.set({ removedEntries: removed });
+    if (entry.switchToTab) {
+      if (tabId) activateTabById(tabId);
+      else activateTabByUrl(entry.url);
+    }
+    removeEntry(id);
+  });
+}
 
 function scheduleAlarm(id, intervalSec, delaySec) {
   chrome.alarms.create(entryKey(id), {
@@ -213,12 +231,16 @@ function addEntry(tabId, url, intervalSec, triggerText, loadDelay, alertDuration
 }
 
 function waitForContent(tabId, entry, retries = 2) {
+  if (/\.xml$/i.test(new URL(entry.url).pathname)) {
+    setTimeout(() => checkXml(tabId, entry), 1500 + (entry.loadDelay || 0) * 1000);
+    return;
+  }
   setTimeout(() => {
     chrome.tabs.sendMessage(tabId, {
       action: 'getContent',
       triggerText: entry.triggerText,
       loadDelay: entry.loadDelay || 0,
-      alertDuration: entry.alertDuration || 3,
+      alertDuration: entry.alertDuration ?? 3,
       entryId: entry.id,
       clickThrough: entry.clickThrough === true,
       clickThroughIndex: entry.clickThroughIndex || 1
@@ -232,6 +254,63 @@ function waitForContent(tabId, entry, retries = 2) {
       }
     });
   }, 1500);
+}
+
+async function checkXml(tabId, entry) {
+  try {
+    const response = await fetch(entry.url, { cache: 'no-store' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const text = await response.text();
+    const match = text.match(new RegExp(entry.triggerText, 'i'));
+    if (match) {
+      // Activate first so Chrome renders the XML viewer, then inject the
+      // banner with retries (see showXmlBanner).
+      if (entry.switchToTab && tabId) activateTabById(tabId);
+      await showXmlBanner(tabId, match[0].trim());
+      handleMatch(entry.id, entry.alertDuration ?? 3, tabId);
+      return;
+    }
+  } catch (e) {
+    console.error('Page Monitor: XML check failed', e);
+  }
+  chrome.storage.local.remove(busyKey(entry.id));
+}
+
+async function showXmlBanner(tabId, matchedText) {
+  // Chrome may not have rendered the XML viewer yet (especially for a
+  // background tab), so an injected banner can end up not visible.
+  // Wait briefly, then retry until the banner is present and laid out.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (attempt > 0) await new Promise(r => setTimeout(r, 600));
+    try {
+      const results = await chrome.scripting.executeScript({
+        target: { tabId },
+        args: [matchedText],
+        func: (matchedText) => {
+          const ns = 'http://www.w3.org/1999/xhtml';
+          document.getElementById('__pm_banner')?.remove();
+          const banner = document.createElementNS(ns, 'div');
+          banner.id = '__pm_banner';
+          banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#fff3cd;color:#856404;padding:14px 20px;font:15px/1.4 system-ui,sans-serif;box-shadow:0 4px 12px rgba(0,0,0,.25);display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #ffc107';
+          const label = document.createElementNS(ns, 'span');
+          label.textContent = `Page Monitor: Match found: "${matchedText}"`;
+          const button = document.createElementNS(ns, 'button');
+          button.textContent = 'Dismiss';
+          button.style.cssText = 'background:none;border:1px solid #856404;border-radius:4px;padding:4px 12px;cursor:pointer;color:#856404';
+          button.addEventListener('click', () => banner.remove());
+          banner.append(label, button);
+          (document.body || document.documentElement).appendChild(banner);
+          const rect = banner.getBoundingClientRect();
+          return { present: true, height: rect.height };
+        }
+      });
+      const result = results && results[0] && results[0].result;
+      if (result && result.present && result.height > 0) return true;
+    } catch (e) {
+      if (attempt === 4) console.error('Page Monitor: XML banner failed', e);
+    }
+  }
+  return false;
 }
 
 async function ensureOffscreenDocument() {

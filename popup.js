@@ -176,7 +176,7 @@ async function getSettings() {
   const triggerText = triggerTextInput.value.trim();
   if (!triggerText) { alert('Enter text or a regex to watch for.'); return null; }
   const loadDelay = parseInt(loadDelayInput.value, 10) || 0;
-  const alertDuration = parseInt(alertDurationInput.value, 10) || 3;
+  const alertDuration = alertDurationInput.value === '' ? 3 : Math.max(0, parseInt(alertDurationInput.value, 10) || 0);
   const clickThrough = clickThroughToggle.checked;
   const clickThroughIndexVal = parseInt(clickThroughIndex.value, 10) || 1;
   const switchToTab = switchTabToggle.checked;
@@ -259,7 +259,7 @@ resetBtn.addEventListener('click', async () => {
     interval: parseInt(intervalInput.value, 10) || 3,
     loadDelay: parseInt(loadDelayInput.value, 10) || 0,
     triggerText: triggerTextInput.value.trim(),
-    alertDuration: parseInt(alertDurationInput.value, 10) || 3,
+    alertDuration: alertDurationInput.value === '' ? 3 : Math.max(0, parseInt(alertDurationInput.value, 10) || 0),
     clickThrough: clickThroughToggle.checked,
     clickThroughIndex: parseInt(clickThroughIndex.value, 10) || 1,
     switchToTab: switchTabToggle.checked

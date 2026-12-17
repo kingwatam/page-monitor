@@ -1,8 +1,9 @@
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg.action === 'playBeep') {
+    const duration = msg.duration ?? 3;
+    if (duration <= 0) return;
     const ctx = new AudioContext();
     const now = ctx.currentTime;
-    const duration = msg.duration || 3;
     let t = 0;
     while (t < duration) {
       const osc = ctx.createOscillator();

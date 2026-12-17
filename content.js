@@ -13,8 +13,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const matchedText = match[0].trim();
           if (msg.clickThrough) clickMatchingElement(regex, msg.clickThroughIndex || 1);
           showBanner(`Match found: "${matchedText}"`);
-          chrome.runtime.sendMessage({ action: 'playAlert', duration: msg.alertDuration || 3, id: msg.entryId });
-          playAlertSound(msg.alertDuration || 3);
+          const duration = msg.alertDuration ?? 3;
+          chrome.runtime.sendMessage({ action: 'playAlert', duration, id: msg.entryId });
+          if (duration > 0) playAlertSound(duration);
         }
         sendResponse({ matched: !!match });
       } catch (e) {

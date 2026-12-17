@@ -29,6 +29,13 @@ the page contains either phrase:
 
 `in stock | new task | price drop | cancellation | registration opens`
 
+For URLs ending in `.xml`, triggers are matched against the fetched XML source,
+including tags. For example, `<name>\s*Syd\s*</name>` matches a Sydney name element.
+XML matches play the background alert, attempt to show a banner, and move the entry
+to Alerted pages. Click-through is not supported for XML matches. The XML URL must be
+accessible to the extension; fetch and banner errors are logged in the extension
+service worker console.
+
 Numbers are where regex pays off. Anchor on the currency sign and tune the leading
 digits:
 
@@ -55,7 +62,7 @@ digits:
 - **Pause and resume everything**, drag-and-drop reorder, bulk interval reset, and
   full persistence across restarts.
 - **Zero dependencies**: vanilla JavaScript on Chrome Manifest V3 (`alarms`,
-  `storage`, `offscreen`, `windows`).
+  `storage`, `offscreen`, `windows`, `scripting`).
 
 ## Install
 
@@ -71,6 +78,7 @@ digits:
    - *Refresh interval*: seconds between reloads
    - *Trigger on text*: case-insensitive regex, e.g. `in stock` or `price.*\$49`
    - *Extra wait*: seconds to sit on the freshly loaded page before checking
+   - *Alert sound duration*: seconds to beep, or `0` for a silent alert
    - *Click through* / *Switch to tab*: optional reactions on match
 3. To watch several pages at once, click **Select tabs** and pick from your open tabs.
 4. When a page matches, it stops refreshing, plays the alert, shows a banner, and moves
@@ -85,6 +93,7 @@ A [content script](content.js) waits out your load delay, reads
 fire a banner in the page and a beep synthesized via WebAudio, with an
 [offscreen document](offscreen.js) fallback so audio plays even without a visible tab.
 All monitors, settings, and alerted history persist in `chrome.storage.local`.
+For `.xml` URLs, the service worker instead fetches the source and checks it directly.
 
 ## Tech
 
