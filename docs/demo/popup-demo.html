@@ -49,6 +49,7 @@
 
   <div class="status-bar">
     <span class="status-badge" id="statusBadge">Not monitoring</span>
+    <button id="clearBadgeBtn" title="Hide the red alert badge until the next match. Alerted pages stay listed below." style="display:none;background:none;border:1px solid #dc3545;color:#dc3545;border-radius:3px;padding:1px 6px;font-size:10px;cursor:pointer;">Clear badge</button>
   </div>
 
   <div class="section">
@@ -103,10 +104,10 @@
     <div class="hint">Leave empty to check immediately.</div>
 
     <label for="triggerText">Trigger on text (regex):</label>
-    <input type="text" id="triggerText" placeholder="e.g. in stock or price.*\$49" value="in stock|new task|apply" />
+    <input type="text" id="triggerText" placeholder="e.g. in stock or price.*\$49" value="tasks: ([0-9]+)" />
     <div class="hint">Case-insensitive. Alert fires when this text appears.</div>
 
-    <label for="alertDuration">Alert sound duration (seconds):</label>
+    <label for="alertDuration">Alert sound duration (seconds, 0 for silent):</label>
     <input type="number" id="alertDuration" min="1" max="30" value="3" />
 
     <div class="toggle-row" style="margin-top:8px;">
@@ -120,6 +121,34 @@
       <input type="checkbox" id="switchTabToggle" />
       <label for="switchTabToggle" style="margin:0;">Switch to tab on match</label>
     </div>
+
+    <div class="toggle-row" style="margin-top:8px;">
+      <input type="checkbox" id="keepMonitoringToggle" />
+      <label for="keepMonitoringToggle" style="margin:0;">Keep monitoring after a numeric match</label>
+    </div>
+    <div id="ladderFields" style="display:none; margin-left:22px;">
+      <label for="ladderDirection">Alert when the captured number is:</label>
+      <select id="ladderDirection" style="padding:2px 4px;">
+        <option value="atLeast">at least the target</option>
+        <option value="atMost">at most the target</option>
+      </select>
+
+      <label for="ladderStart">First target number:</label>
+      <input type="number" id="ladderStart" step="any" placeholder="e.g. 2.8" />
+
+      <label for="ladderStep">Move the target by:</label>
+      <input type="number" id="ladderStep" step="any" min="0" placeholder="e.g. 0.1" />
+
+      <label for="ladderLimit">Stop limit (optional):</label>
+      <input type="number" id="ladderLimit" step="any" placeholder="Leave empty for no limit" />
+      <div class="hint">
+        For &ldquo;at least&rdquo; the target rises by the step after each alert and monitoring stops
+        once it passes this maximum. For &ldquo;at most&rdquo; it falls by the step and stops once it
+        passes this minimum. The trigger regex must capture the number in its first group (or
+        contain it as the first number in the match), e.g. <code>rating: ([0-9.]+)</code> or
+        <code>\$([0-9.]+)</code>. Example: first target 2.8, move by 0.1, stop limit 3.5.
+      </div>
+    </div>
   </div>
 
   <script>
@@ -131,7 +160,7 @@
     ];
     const mockData = {
       monitoredTabs: [
-        { id: 'm1', tabId: 101, url: 'https://jobs.example.com/queue', interval: 3 },
+        { id: 'm1', tabId: 101, url: 'https://jobs.example.com/queue', interval: 3, keepMonitoring: true, ladderDirection: 'atLeast', ladderStart: 5, ladderCurrent: 7, ladderStep: 1, ladderLimit: 10, matchCount: 2, pendingMatches: 1, lastCapturedNumber: 6 },
         { id: 'm2', tabId: 102, url: 'https://store.example.com/product/rtx-4090', interval: 10 },
         { id: 'm3', tabId: null,  url: 'https://status.example.com/incidents', interval: 30 }
       ],
@@ -141,9 +170,11 @@
       ],
       settings: {
         interval: 3, loadDelay: 0,
-        triggerText: 'in stock|new task|apply',
+        triggerText: 'tasks: ([0-9]+)',
         alertDuration: 3, clickThrough: true, clickThroughIndex: 1,
-        switchToTab: false, staggerOffset: 0
+        switchToTab: false, staggerOffset: 0,
+        keepMonitoring: true, ladderDirection: 'atLeast',
+        ladderStart: 5, ladderStep: 1, ladderLimit: 10
       },
       paused: false
     };

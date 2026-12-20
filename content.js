@@ -9,12 +9,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const text = document.body.innerText.trim();
         const regex = new RegExp(msg.triggerText, 'i');
         const match = text.match(regex);
+        const capturedNumber = match ? extractNumber(match) : null;
+        if (match && msg.keepMonitoring && capturedNumber !== null && typeof msg.ladderCurrent === 'number') {
+          const reached = msg.ladderDirection === 'atMost' ? capturedNumber <= msg.ladderCurrent : capturedNumber >= msg.ladderCurrent;
+          if (!reached) {
+            // Keep the banner visible across refreshes while the regex still
+            // matches after an earlier ladder alert, without alerting again
+            // or advancing the target.
+            if ((msg.matchCount || 0) > 0) showBanner(`Still matching: "${match[0].trim()}"`);
+            sendResponse({ matched: false, ladderReached: false });
+            return;
+          }
+        }
         if (match) {
           const matchedText = match[0].trim();
           if (msg.clickThrough) clickMatchingElement(regex, msg.clickThroughIndex || 1);
           showBanner(`Match found: "${matchedText}"`);
           const duration = msg.alertDuration ?? 3;
-          chrome.runtime.sendMessage({ action: 'playAlert', duration, id: msg.entryId });
+          chrome.runtime.sendMessage({ action: 'playAlert', duration, id: msg.entryId, capturedNumber });
           if (duration > 0) playAlertSound(duration);
         }
         sendResponse({ matched: !!match });
@@ -26,6 +38,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 });
+
+function extractNumber(match) {
+  if (!match) return null;
+  const candidates = [match[1], match[0]];
+  for (const candidate of candidates) {
+    if (candidate === undefined || candidate === null) continue;
+    const found = String(candidate).replace(/,/g, '').match(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/i);
+    if (found) {
+      const value = parseFloat(found[0]);
+      if (Number.isFinite(value)) return value;
+    }
+  }
+  return null;
+}
 
 function showBanner(message) {
   const existing = document.getElementById('__pm_banner');

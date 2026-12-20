@@ -21,13 +21,43 @@ function updateStaggerLabel(offset) {
 const clickThroughToggle = document.getElementById('clickThroughToggle');
 const clickThroughIndex = document.getElementById('clickThroughIndex');
 const switchTabToggle = document.getElementById('switchTabToggle');
+const keepMonitoringToggle = document.getElementById('keepMonitoringToggle');
+const ladderFields = document.getElementById('ladderFields');
+const ladderDirection = document.getElementById('ladderDirection');
+const ladderStartInput = document.getElementById('ladderStart');
+const ladderStepInput = document.getElementById('ladderStep');
+const ladderLimitInput = document.getElementById('ladderLimit');
 const alertedSection = document.getElementById('alertedSection');
 const alertedList = document.getElementById('alertedList');
 const alertedEmpty = document.getElementById('alertedEmpty');
 const clearAlertedBtn = document.getElementById('clearAlertedBtn');
 const statusBadge = document.getElementById('statusBadge');
+const clearBadgeBtn = document.getElementById('clearBadgeBtn');
 
 let currentTab = null;
+
+function readLadderSettings() {
+  const keepMonitoring = keepMonitoringToggle.checked;
+  if (!keepMonitoring) {
+    return { keepMonitoring: false, ladderDirection: 'atLeast', ladderStart: null, ladderStep: null, ladderLimit: null };
+  }
+  const ladderStart = parseFloat(ladderStartInput.value);
+  if (!Number.isFinite(ladderStart)) { alert('Enter a first target number for the numeric ladder.'); return null; }
+  let ladderStep = 1;
+  if (ladderStepInput.value.trim() !== '') {
+    ladderStep = parseFloat(ladderStepInput.value);
+    if (!Number.isFinite(ladderStep) || ladderStep <= 0) { alert('Step size must be a number greater than 0.'); return null; }
+  }
+  let ladderLimit = null;
+  if (ladderLimitInput.value.trim() !== '') {
+    ladderLimit = parseFloat(ladderLimitInput.value);
+    if (!Number.isFinite(ladderLimit)) { alert('Stop limit must be a number, or left empty for no limit.'); return null; }
+    const direction = ladderDirection.value;
+    if (direction === 'atLeast' && ladderLimit < ladderStart) { alert('Stop limit (maximum) must not be below the first target.'); return null; }
+    if (direction === 'atMost' && ladderLimit > ladderStart) { alert('Stop limit (minimum) must not be above the first target.'); return null; }
+  }
+  return { keepMonitoring: true, ladderDirection: ladderDirection.value === 'atMost' ? 'atMost' : 'atLeast', ladderStart, ladderStep, ladderLimit };
+}
 
 async function updateUI() {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -50,15 +80,18 @@ async function updateUI() {
   pauseBtn.style.background = paused ? '#28a745' : '#ffc107';
   pauseBtn.style.color = paused ? '#fff' : '#856404';
 
+  const matchedCount = removed.filter(e => !e.badgeAcknowledged).length + tabs.filter(e => (e.pendingMatches || 0) > 0).length;
+  clearBadgeBtn.style.display = matchedCount ? '' : 'none';
+  const matchedText = matchedCount ? ' \u00b7 ' + matchedCount + ' matched' : '';
   if (paused) {
     statusBadge.className = 'status-badge paused';
-    statusBadge.textContent = 'Paused (' + tabs.length + ' page' + (tabs.length > 1 ? 's' : '') + ')';
+    statusBadge.textContent = 'Paused (' + tabs.length + ' page' + (tabs.length > 1 ? 's' : '') + ')' + matchedText;
   } else if (tabs.length) {
     statusBadge.className = 'status-badge active';
-    statusBadge.textContent = 'Monitoring ' + tabs.length + ' page' + (tabs.length > 1 ? 's' : '');
+    statusBadge.textContent = 'Monitoring ' + tabs.length + ' page' + (tabs.length > 1 ? 's' : '') + matchedText;
   } else {
     statusBadge.className = 'status-badge inactive';
-    statusBadge.textContent = 'Not monitoring';
+    statusBadge.textContent = 'Not monitoring' + matchedText;
   }
 
   emptyHint.style.display = tabs.length ? 'none' : '';
@@ -86,6 +119,12 @@ async function updateUI() {
     const meta = document.createElement('span');
     meta.className = 'meta';
     meta.textContent = 'every ' + entry.interval + 's';
+    if (entry.keepMonitoring) {
+      const target = typeof entry.ladderCurrent === 'number' ? entry.ladderCurrent : entry.ladderStart;
+      const symbol = entry.ladderDirection === 'atMost' ? '\u2264' : '\u2265';
+      if (typeof target === 'number') meta.textContent += ' \u00b7 target ' + symbol + target;
+      if (entry.matchCount) meta.textContent += ' \u00b7 \u00d7' + entry.matchCount + ' matched';
+    }
 
     const removeBtn = document.createElement('button');
     removeBtn.className = 'remove-btn';
@@ -136,6 +175,8 @@ async function updateUI() {
     const meta = document.createElement('span');
     meta.className = 'meta';
     meta.textContent = 'every ' + entry.interval + 's';
+    if (entry.matchCount > 1) meta.textContent += ' \u00b7 \u00d7' + entry.matchCount + ' matched';
+    if (typeof entry.lastCapturedNumber === 'number') meta.textContent += ' \u00b7 last ' + entry.lastCapturedNumber;
 
     const addBackBtn = document.createElement('button');
     addBackBtn.className = 'remove-btn';
@@ -162,6 +203,12 @@ async function updateUI() {
     clickThroughIndex.disabled = !settings.clickThrough;
     clickThroughIndex.value = settings.clickThroughIndex || 1;
     switchTabToggle.checked = settings.switchToTab === true;
+    keepMonitoringToggle.checked = settings.keepMonitoring === true;
+    ladderFields.style.display = keepMonitoringToggle.checked ? '' : 'none';
+    ladderDirection.value = settings.ladderDirection === 'atMost' ? 'atMost' : 'atLeast';
+    ladderStartInput.value = typeof settings.ladderStart === 'number' ? settings.ladderStart : '';
+    ladderStepInput.value = typeof settings.ladderStep === 'number' ? settings.ladderStep : '';
+    ladderLimitInput.value = typeof settings.ladderLimit === 'number' ? settings.ladderLimit : '';
   }
 }
 
@@ -176,14 +223,16 @@ async function getSettings() {
   const triggerText = triggerTextInput.value.trim();
   if (!triggerText) { alert('Enter text or a regex to watch for.'); return null; }
   const loadDelay = parseInt(loadDelayInput.value, 10) || 0;
-  const alertDuration = parseInt(alertDurationInput.value, 10) || 3;
+  const alertDuration = alertDurationInput.value === '' ? 3 : Math.max(0, parseInt(alertDurationInput.value, 10) || 0);
   const clickThrough = clickThroughToggle.checked;
   const clickThroughIndexVal = parseInt(clickThroughIndex.value, 10) || 1;
   const switchToTab = switchTabToggle.checked;
+  const ladder = readLadderSettings();
+  if (!ladder) return null;
   const { settings: currentSettings } = await chrome.storage.local.get('settings');
-  const settings = { interval, loadDelay, triggerText, alertDuration, clickThrough, clickThroughIndex: clickThroughIndexVal, switchToTab, staggerOffset: (currentSettings && currentSettings.staggerOffset) || 0 };
+  const settings = { interval, loadDelay, triggerText, alertDuration, clickThrough, clickThroughIndex: clickThroughIndexVal, switchToTab, ...ladder, staggerOffset: (currentSettings && currentSettings.staggerOffset) || 0 };
   await chrome.storage.local.set({ settings });
-  return { interval, loadDelay, triggerText, alertDuration, clickThrough, clickThroughIndex: clickThroughIndexVal, switchToTab };
+  return { interval, loadDelay, triggerText, alertDuration, clickThrough, clickThroughIndex: clickThroughIndexVal, switchToTab, ...ladder };
 }
 
 async function startMonitoring(tabId, url) {
@@ -192,7 +241,7 @@ async function startMonitoring(tabId, url) {
   await chrome.runtime.sendMessage({
     action: 'start',
     tabId, url,
-    interval: s.interval, loadDelay: s.loadDelay, triggerText: s.triggerText, alertDuration: s.alertDuration, clickThrough: s.clickThrough, clickThroughIndex: s.clickThroughIndex, switchToTab: s.switchToTab
+    interval: s.interval, loadDelay: s.loadDelay, triggerText: s.triggerText, alertDuration: s.alertDuration, clickThrough: s.clickThrough, clickThroughIndex: s.clickThroughIndex, switchToTab: s.switchToTab, keepMonitoring: s.keepMonitoring, ladderDirection: s.ladderDirection, ladderStart: s.ladderStart, ladderStep: s.ladderStep, ladderLimit: s.ladderLimit
   });
 }
 
@@ -255,14 +304,17 @@ resetBtn.addEventListener('click', async () => {
   const interval = parseInt(intervalInput.value, 10) || 3;
   const staggerVal = staggerToggle.checked ? Math.round(interval / Math.max(tabs.length, 1)) : 0;
   updateStaggerLabel(staggerVal);
+  const ladder = readLadderSettings();
+  if (!ladder) return;
   const settings = {
     interval: parseInt(intervalInput.value, 10) || 3,
     loadDelay: parseInt(loadDelayInput.value, 10) || 0,
     triggerText: triggerTextInput.value.trim(),
-    alertDuration: parseInt(alertDurationInput.value, 10) || 3,
+    alertDuration: alertDurationInput.value === '' ? 3 : Math.max(0, parseInt(alertDurationInput.value, 10) || 0),
     clickThrough: clickThroughToggle.checked,
     clickThroughIndex: parseInt(clickThroughIndex.value, 10) || 1,
-    switchToTab: switchTabToggle.checked
+    switchToTab: switchTabToggle.checked,
+    ...ladder
   };
   await chrome.runtime.sendMessage({ action: 'resetAllIntervals', staggerOffset: staggerVal, settings });
   setTimeout(updateUI, 200);
@@ -295,8 +347,17 @@ clickThroughToggle.addEventListener('change', () => {
   clickThroughIndex.disabled = !clickThroughToggle.checked;
 });
 
+keepMonitoringToggle.addEventListener('change', () => {
+  ladderFields.style.display = keepMonitoringToggle.checked ? '' : 'none';
+});
+
 clearAlertedBtn.addEventListener('click', async () => {
   await chrome.runtime.sendMessage({ action: 'clearRemoved' });
+  setTimeout(updateUI, 200);
+});
+
+clearBadgeBtn.addEventListener('click', async () => {
+  await chrome.runtime.sendMessage({ action: 'acknowledgeMatches' });
   setTimeout(updateUI, 200);
 });
 
